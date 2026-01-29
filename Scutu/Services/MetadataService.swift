@@ -1,0 +1,289 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import UIKit
+
+actor MetadataService {
+    static let shared = MetadataService()
+
+    private var cloudService: iCloudService {
+        iCloudService.shared
+    }
+
+
+    func extractMetadata(from url: URL) async throws -> Song {
+        let fileName = url.lastPathComponent
+        print("🔵 [MetadataService] Starting download for: \(fileName)")
+        
+        // Download file first to ensure it's available locally
+        let downloadedURL = try await cloudService.downloadFile(at: url)
+        print("✅ [MetadataService] Download complete for: \(fileName)")
+        
+        // Verify file exists
+        guard FileManager.default.fileExists(atPath: downloadedURL.path) else {
+            print("❌ [MetadataService] File not found after download: \(fileName)")
+            throw NSError(domain: "MetadataService", code: 1, userInfo: [NSLocalizedDescriptionKey: "File not found"])
+        }
+        
+        print("🔍 [MetadataService] Extracting metadata from: \(fileName)")
+        
+        // Create asset and load metadata
+        let asset = AVURLAsset(url: downloadedURL)
+        
+        var title = url.deletingPathExtension().lastPathComponent
+        var artist = "Unknown Artist"
+        var album = "Unknown Album"
+        var albumArtist: String?
+        var trackNumber: Int?
+        var discNumber: Int?
+        var genre: String?
+        var year: Int?
+        var artworkData: Data?
+        var duration: TimeInterval = 0
+
+        // Try to load metadata items from common metadata
+        let commonMetadata = asset.commonMetadata
+        
+        for item in commonMetadata {
+            
+            if let key = item.commonKey?.rawValue {
+                if let value = item.stringValue {
+                    
+                    switch key {
+                    case "title":
+                        title = value
+                    case "artist":
+                        artist = value
+                    case "albumName":
+                        album = value
+                    default:
+                        break
+                    }
+                }
+                
+                if let numValue = item.numberValue {
+                    // Process number value
+                }
+                
+                // Check for artwork
+                if key == "artwork" || key == "artworkData", let data = item.dataValue {
+                    artworkData = await compressArtwork(data)
+                }
+            }
+        }
+        
+        // Also check format-specific metadata
+        let allMetadata = asset.metadata
+        
+        for item in allMetadata {
+            let keySpace = item.keySpace?.rawValue ?? "unknown"
+            let identifier = item.identifier?.rawValue ?? "unknown"
+            let key = item.key as? String ?? "unknown"
+            
+            if let value = item.stringValue {
+                // FLAC/Vorbis Comments (used in FLAC and OGG files)
+                // FLAC uses case-insensitive Vorbis comment tags
+                let identifierLower = identifier.lowercased()
+                let keyLower = key.lowercased()
+                
+                if identifierLower.contains("title") || keyLower == "title" {
+                    title = value
+                } else if identifierLower.contains("artist") && !identifierLower.contains("album") || keyLower == "artist" {
+                    artist = value
+                } else if identifierLower.contains("album") && !identifierLower.contains("artist") || keyLower == "album" {
+                    album = value
+                } else if identifierLower.contains("albumartist") || keyLower == "albumartist" || keyLower == "album_artist" || keyLower == "album artist" {
+                    albumArtist = value
+                } else if identifierLower.contains("genre") || keyLower == "genre" {
+                    genre = value
+                } else if identifierLower.contains("date") || identifierLower.contains("year") || keyLower == "date" || keyLower == "year" {
+                    // Extract just the year from formats like "2024", "2024-01-15", etc.
+                    let yearString = value.prefix(4)
+                    if let yearInt = Int(yearString) {
+                        year = yearInt
+                    }
+                } else if identifierLower.contains("tracknumber") || keyLower == "tracknumber" || keyLower == "track" {
+                    // Handle formats like "5", "05", "5/12"
+                    let trackString = value.components(separatedBy: "/").first ?? value
+                    if let trackInt = Int(trackString) {
+                        trackNumber = trackInt
+                    }
+                } else if identifierLower.contains("discnumber") || keyLower == "discnumber" || keyLower == "disc" {
+                    // Handle formats like "1", "01", "1/2"
+                    let discString = value.components(separatedBy: "/").first ?? value
+                    if let discInt = Int(discString) {
+                        discNumber = discInt
+                    }
+                }
+                
+                // ID3 metadata (MP3 files)
+                else if identifier.contains("TIT2") {
+                    title = value
+                } else if identifier.contains("TPE1") {
+                    artist = value
+                } else if identifier.contains("TALB") {
+                    album = value
+                } else if identifier.contains("TPE2") {
+                    albumArtist = value
+                } else if identifier.contains("TCON") {
+                    genre = value
+                } else if identifier.contains("TDRC") || identifier.contains("TYER") {
+                    if let yearInt = Int(value.prefix(4)) {
+                        year = yearInt
+                    }
+                } else if identifier.contains("TRCK") {
+                    if let trackInt = Int(value.components(separatedBy: "/").first ?? value) {
+                        trackNumber = trackInt
+                    }
+                } else if identifier.contains("TPOS") {
+                    if let discInt = Int(value.components(separatedBy: "/").first ?? value) {
+                        discNumber = discInt
+                    }
+                }
+                
+                // iTunes metadata (M4A/AAC files)
+                else if identifier.contains("©nam") {
+                    title = value
+                } else if identifier.contains("©ART") {
+                    artist = value
+                } else if identifier.contains("©alb") {
+                    album = value
+                } else if identifier.contains("aART") {
+                    albumArtist = value
+                } else if identifier.contains("©gen") {
+                    genre = value
+                } else if identifier.contains("©day") {
+                    if let yearInt = Int(value.prefix(4)) {
+                        year = yearInt
+                    }
+                }
+            }
+            
+            // Special handling for track/disc numbers (they might be binary data)
+            if let numValue = item.numberValue {
+                if identifier.contains("trkn") || identifier.contains("TRCK") || identifier.lowercased().contains("tracknumber") {
+                    trackNumber = numValue.intValue
+                }
+                if identifier.contains("disk") || identifier.contains("TPOS") || identifier.lowercased().contains("discnumber") {
+                    discNumber = numValue.intValue
+                }
+            }
+            
+            // Check for artwork in format-specific metadata
+            if artworkData == nil {
+                if let data = item.dataValue {
+                    // Check various artwork identifiers
+                    let isArtwork = identifier.contains("covr") ||
+                                   identifier.contains("APIC") ||
+                                   identifier.lowercased().contains("picture") ||
+                                   identifier.lowercased().contains("artwork") ||
+                                   identifier.lowercased().contains("metadata_block_picture") ||
+                                   keySpace.lowercased().contains("picture")
+                    
+                    // For FLAC files, also try to detect image data by content
+                    if !isArtwork && url.pathExtension.lowercased() == "flac" {
+                        let hasJPEGSignature = data.count > 2 && data[0] == 0xFF && data[1] == 0xD8
+                        let hasPNGSignature = data.count > 8 && 
+                                             data[0] == 0x89 && data[1] == 0x50 && 
+                                             data[2] == 0x4E && data[3] == 0x47
+                        
+                        if hasJPEGSignature || hasPNGSignature {
+                            artworkData = await compressArtwork(data)
+                        }
+                    } else if isArtwork {
+                        artworkData = await compressArtwork(data)
+                    }
+                }
+            }
+        }
+        
+        // Get duration
+        if asset.duration.isNumeric {
+            duration = CMTimeGetSeconds(asset.duration)
+        }
+
+        let fileSize = try await cloudService.getFileSize(at: url)
+        let lastModified = try await cloudService.getFileModificationDate(at: url) ?? Date()
+        
+        print("✅ [MetadataService] Metadata extraction complete for: \(fileName)")
+
+        return Song(
+            iCloudPath: url.path,
+            title: title,
+            artist: artist,
+            album: album,
+            albumArtist: albumArtist,
+            trackNumber: trackNumber,
+            discNumber: discNumber,
+            duration: duration,
+            genre: genre,
+            year: year,
+            artworkData: artworkData,
+            fileSize: fileSize,
+            lastModified: lastModified,
+            metadataLastUpdated: Date(),
+            isDownloaded: false,
+            downloadedAt: nil
+        )
+    }
+    
+    func extractMetadataAndEvict(from url: URL) async throws -> Song {
+        let fileName = url.lastPathComponent
+        print("🟢 [MetadataService] START extractMetadataAndEvict for: \(fileName)")
+        
+        // Extract full metadata (downloads the file)
+        let song = try await extractMetadata(from: url)
+        print("🟡 [MetadataService] Metadata extracted, now evicting: \(fileName)")
+        
+        // Evict the local copy to free up space
+        try await cloudService.evictFile(at: url)
+        print("✅ [MetadataService] COMPLETE extractMetadataAndEvict for: \(fileName)")
+        
+        return song
+    }
+    
+    func extractMetadataWithoutDownload(from url: URL) async -> Song {
+        let filename = url.deletingPathExtension().lastPathComponent
+        var fileSize: Int64 = 0
+        var lastModified = Date()
+
+        do {
+            fileSize = try await cloudService.getFileSize(at: url)
+            lastModified = try await cloudService.getFileModificationDate(at: url) ?? Date()
+        } catch {
+            // Ignore errors, use defaults
+        }
+
+        return Song(
+            iCloudPath: url.path,
+            title: filename,
+            artist: "Unknown Artist",
+            album: "Unknown Album",
+            fileSize: fileSize,
+            lastModified: lastModified,
+            metadataLastUpdated: Date()
+        )
+    }
+
+    private func compressArtwork(_ data: Data) async -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+
+        let maxSize: CGFloat = 500
+        let scale = min(maxSize / image.size.width, maxSize / image.size.height, 1.0)
+        
+        // Skip compression if image is already small enough
+        if scale >= 1.0 {
+            return image.jpegData(compressionQuality: 0.8)
+        }
+        
+        let newSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+
+        // Use the modern UIGraphicsImageRenderer for better performance
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+        let resizedImage = renderer.image { context in
+            image.draw(in: CGRect(origin: .zero, size: newSize))
+        }
+
+        return resizedImage.jpegData(compressionQuality: 0.7)
+    }
+}
