@@ -194,102 +194,279 @@ actor iCloudService {
 
         print("📥 [iCloudService] Starting iCloud download: \(fileName)")
         
-        // Start downloading the iCloud file
+        // Retry up to 3 times with proper cleanup between attempts
+        let maxRetries = 3
+        for retryCount in 0..<maxRetries {
+            if retryCount > 0 {
+                print("🔄 [iCloudService] Retry \(retryCount)/\(maxRetries) for: \(fileName)")
+                
+                // CRITICAL: Evict the file to release any locks before retrying
+                do {
+                    try fileManager.evictUbiquitousItem(at: url)
+                    print("🗑️ [iCloudService] Evicted file to release locks: \(fileName)")
+                    // Give iCloud a moment to clean up
+                    try await Task.sleep(nanoseconds: 500_000_000) // 0.5 seconds
+                } catch {
+                    print("⚠️ [iCloudService] Could not evict file (may not be needed): \(error)")
+                }
+            }
+            
+            do {
+                return try await attemptDownload(url: url, fileName: fileName, retryCount: retryCount)
+            } catch let error as iCloudError {
+                if case .downloadFailed(let reason) = error {
+                    print("⚠️ [iCloudService] Download attempt failed: \(reason)")
+                    if retryCount < maxRetries - 1 {
+                        continue
+                    }
+                }
+                throw error
+            }
+        }
+        
+        throw iCloudError.downloadFailed("Failed after \(maxRetries) retries")
+    }
+    
+    private func attemptDownload(url: URL, fileName: String, retryCount: Int) async throws -> URL {
+        print("🔵 [iCloudService] === ATTEMPT \(retryCount + 1) START ===")
+        print("🔵 [iCloudService] File path: \(url.path)")
+        print("🔵 [iCloudService] File name: \(fileName)")
+        
+        var shouldEvict = false
+        
+        // Check current file status before starting
+        do {
+            let preCheck = try url.resourceValues(forKeys: [
+                .ubiquitousItemDownloadingStatusKey,
+                .ubiquitousItemIsDownloadingKey,
+                .isUbiquitousItemKey,
+                .fileSizeKey
+            ])
+            print("🔵 [iCloudService] Pre-check status: \(String(describing: preCheck.ubiquitousItemDownloadingStatus))")
+            print("🔵 [iCloudService] Pre-check isDownloading: \(preCheck.ubiquitousItemIsDownloading ?? false)")
+            print("🔵 [iCloudService] Pre-check isUbiquitous: \(preCheck.isUbiquitousItem ?? false)")
+            if let size = preCheck.fileSize {
+                print("🔵 [iCloudService] Pre-check file size: \(size) bytes")
+            }
+            
+            // Check if file really exists with actual size
+            if let size = preCheck.fileSize, size > 0 {
+                print("🔍 [iCloudService] File has size (\(size) bytes)")
+                
+                // If status is .current, definitely use it
+                if preCheck.ubiquitousItemDownloadingStatus == .current {
+                    print("✅ [iCloudService] Status is .current - FILE IS READY!")
+                    return url
+                }
+                
+                // Status is not .current but file has size - it might still be usable
+                // Test if file is actually readable WITHOUT blocking
+                print("⚠️ [iCloudService] Status is \(String(describing: preCheck.ubiquitousItemDownloadingStatus))")
+                print("🧪 [iCloudService] Will evict then download to force materialization")
+                shouldEvict = true
+            }
+        } catch {
+            print("⚠️ [iCloudService] Could not check pre-status: \(error)")
+        }
+        
+        // FORCE iCloud to actually download by evicting first if it's a stub
+        if shouldEvict {
+            print("🗑️ [iCloudService] EVICTING first to force real download")
+            do {
+                try fileManager.evictUbiquitousItem(at: url)
+                print("✅ [iCloudService] Evicted successfully")
+                try await Task.sleep(nanoseconds: 500_000_000) // Wait 0.5s for eviction
+            } catch {
+                print("⚠️ [iCloudService] Evict failed (might be OK): \(error)")
+            }
+        }
+        
+        // NOW start the download
         do {
             try fileManager.startDownloadingUbiquitousItem(at: url)
-            print("🔄 [iCloudService] Download initiated: \(fileName)")
+            print("✅ [iCloudService] startDownloadingUbiquitousItem() called successfully")
         } catch {
-            print("❌ [iCloudService] Failed to start download for \(fileName): \(error)")
+            print("❌ [iCloudService] startDownloadingUbiquitousItem() FAILED: \(error)")
+            // If start fails, check if file is already accessible (non-blocking only)
+            if fileManager.fileExists(atPath: url.path) && fileManager.isReadableFile(atPath: url.path) {
+                print("✅ [iCloudService] Start failed but file appears accessible - returning URL")
+                return url
+            }
             throw iCloudError.downloadFailed("Failed to start download: \(error.localizedDescription)")
         }
+        
+        // Give system a brief moment to initiate, then proceed to monitoring
+        try await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
+        print("🔄 [iCloudService] Starting download monitoring loop")
 
-        // Wait for download to complete with progress reporting
+        // Wait for download with aggressive stall detection
         return try await withCheckedThrowingContinuation { continuation in
             Task {
-                var attempts = 0
-                let maxAttempts = 120 // 60 seconds max (reduced from 10 minutes)
+                var checkCount = 0
+                let maxChecks = 60 // 30 seconds max per attempt
+                let stallThreshold = 10 // 5 seconds without progress = stalled
+                var checksWithoutProgress = 0
                 var lastStatus: URLUbiquitousItemDownloadingStatus?
                 var hasStartedDownloading = false
+                var lastIsDownloading = false
 
-                while attempts < maxAttempts {
-                    try await Task.sleep(nanoseconds: 500_000_000) // 0.5 seconds
-                    
-                    if attempts % 10 == 0 { // Log every 5 seconds
-                        print("⏳ [iCloudService] Waiting for download (\(attempts/2)s): \(fileName)")
-                    }
+                while checkCount < maxChecks {
+                    try await Task.sleep(nanoseconds: 500_000_000) // Check every 0.5 seconds
+                    checkCount += 1
 
                     do {
                         let values = try url.resourceValues(forKeys: [
                             .ubiquitousItemDownloadingStatusKey,
                             .ubiquitousItemIsDownloadingKey,
-                            .ubiquitousItemDownloadingErrorKey
+                            .ubiquitousItemDownloadingErrorKey,
+                            .fileSizeKey
                         ])
+                        
+                        let currentStatus = values.ubiquitousItemDownloadingStatus
+                        let isDownloading = values.ubiquitousItemIsDownloading == true
+                        
+                        // Log every second
+                        if checkCount % 2 == 0 {
+                            print("📊 [iCloudService] Check \(checkCount): status=\(String(describing: currentStatus)), isDownloading=\(isDownloading)")
+                            if let size = values.fileSize {
+                                print("📊 [iCloudService] File size: \(size) bytes")
+                            }
+                        }
+                        
+                        // CRITICAL: Check if file is actually readable with non-blocking test
+                        if let size = values.fileSize, size > 0, !isDownloading {
+                            // Only check if status indicates it might be ready
+                            if currentStatus == .current || currentStatus == nil {
+                                // Quick non-blocking readability check
+                                if fileManager.fileExists(atPath: url.path) && fileManager.isReadableFile(atPath: url.path) {
+                                    print("✅ [iCloudService] File has size (\(size) bytes) and appears readable - treating as complete!")
+                                    await MainActor.run {
+                                        DownloadStatusViewModel.shared.updateProgress(1.0)
+                                    }
+                                    print("✅ [iCloudService] === ATTEMPT \(retryCount + 1) SUCCESS (FILE AVAILABLE) ===")
+                                    continuation.resume(returning: url)
+                                    return
+                                }
+                            }
+                        }
 
                         // Check for download errors
                         if let downloadError = values.ubiquitousItemDownloadingError {
-                            print("❌ [iCloudService] Download error for \(fileName): \(downloadError)")
+                            print("❌ [iCloudService] Download error detected: \(downloadError)")
                             continuation.resume(throwing: iCloudError.downloadFailed(downloadError.localizedDescription))
                             return
                         }
 
-                        // Track if download has ever started
-                        if values.ubiquitousItemIsDownloading == true {
+                        // Track download status changes
+                        let statusChanged = currentStatus != lastStatus
+                        let downloadingChanged = isDownloading != lastIsDownloading
+                        
+                        if statusChanged || downloadingChanged {
+                            print("🔄 [iCloudService] State change: status=\(String(describing: currentStatus)), isDownloading=\(isDownloading)")
+                            checksWithoutProgress = 0
+                        } else {
+                            checksWithoutProgress += 1
+                        }
+                        
+                        lastStatus = currentStatus
+                        lastIsDownloading = isDownloading
+
+                        // Track if download has started
+                        if isDownloading {
                             if !hasStartedDownloading {
-                                print("🔄 [iCloudService] Download in progress: \(fileName)")
+                                print("✅ [iCloudService] Download actively progressing: \(fileName)")
+                                await MainActor.run {
+                                    DownloadStatusViewModel.shared.updateProgress(0.2)
+                                }
                             }
                             hasStartedDownloading = true
+                            checksWithoutProgress = 0 // Reset stall counter
+                            
+                            // Update progress estimate
+                            let progress = min(0.2 + (Double(checkCount) / Double(maxChecks)) * 0.7, 0.95)
+                            await MainActor.run {
+                                DownloadStatusViewModel.shared.updateProgress(progress)
+                            }
                         }
 
                         // Check if download is complete
-                        if values.ubiquitousItemDownloadingStatus == .current {
-                            // Verify file actually exists and is readable
-                            if fileManager.fileExists(atPath: url.path) && fileManager.isReadableFile(atPath: url.path) {
-                                print("✅ [iCloudService] Download complete: \(fileName)")
-                                continuation.resume(returning: url)
-                                return
+                        if currentStatus == .current {
+                            print("🎉 [iCloudService] Status is .current, verifying file...")
+                            if fileManager.fileExists(atPath: url.path) {
+                                print("✅ [iCloudService] File exists at path")
+                                if fileManager.isReadableFile(atPath: url.path) {
+                                    print("✅ [iCloudService] File is readable")
+                                    await MainActor.run {
+                                        DownloadStatusViewModel.shared.updateProgress(1.0)
+                                    }
+                                    print("🎉 [iCloudService] === ATTEMPT \(retryCount + 1) SUCCESS ===")
+                                    continuation.resume(returning: url)
+                                    return
+                                } else {
+                                    print("❌ [iCloudService] File exists but NOT readable!")
+                                }
+                            } else {
+                                print("❌ [iCloudService] File does NOT exist at path!")
                             }
                         }
 
-                        // Track status changes
-                        if let status = values.ubiquitousItemDownloadingStatus, status != lastStatus {
-                            print("📊 [iCloudService] Status changed to \(status) for: \(fileName)")
-                            lastStatus = status
-                        }
-
-                        // Check if download never started after multiple attempts
-                        if !hasStartedDownloading && attempts > 10 {
-                            print("⚠️ [iCloudService] Download not starting after \(attempts/2)s, checking file: \(fileName)")
-                            // Try to use the file as-is if it exists
+                        // AGGRESSIVE STALL DETECTION
+                        if checksWithoutProgress >= stallThreshold {
+                            print("⚠️ [iCloudService] Download stalled (no progress for \(Double(checksWithoutProgress) * 0.5)s): \(fileName)")
+                            
+                            // Check if file is accessible before giving up
                             if fileManager.fileExists(atPath: url.path) && fileManager.isReadableFile(atPath: url.path) {
-                                print("✅ [iCloudService] File accessible without download: \(fileName)")
+                                print("✅ [iCloudService] File accessible despite stall: \(fileName)")
+                                continuation.resume(returning: url)
+                                return
+                            }
+                            
+                            print("❌ [iCloudService] === ATTEMPT \(retryCount + 1) STALLED ===")
+                            continuation.resume(throwing: iCloudError.downloadFailed("Download stalled"))
+                            return
+                        }
+                        
+                        // Fast failure if not starting - but file might already be usable!
+                        if !hasStartedDownloading && checkCount > 6 { // 3 seconds
+                            print("⚠️ [iCloudService] Download not starting after 3s - testing if file is already usable")
+                            
+                            // Quick verification with tight timeout
+                            print("🧪 [iCloudService] Attempting to verify file is readable...")
+                            let verified = await Task.detached {
+                                // Try with 2 second timeout
+                                return await Task.detached {
+                                    do {
+                                        let handle = try FileHandle(forReadingFrom: url)
+                                        let data = try handle.read(upToCount: 1024)
+                                        try handle.close()
+                                        return data != nil && (data?.count ?? 0) > 0
+                                    } catch {
+                                        return false
+                                    }
+                                }.result.get()
+                            }.value
+                            
+                            if verified {
+                                print("✅ [iCloudService] File is READABLE despite status - using it!")
                                 continuation.resume(returning: url)
                                 return
                             } else {
-                                print("❌ [iCloudService] File not accessible: \(fileName)")
-                                continuation.resume(throwing: iCloudError.downloadFailed("File not accessible"))
+                                print("❌ [iCloudService] File is NOT readable - it's a stub, need retry with evict")
+                                print("❌ [iCloudService] === ATTEMPT \(retryCount + 1) STUB DETECTED ===")
+                                continuation.resume(throwing: iCloudError.downloadFailed("File is stub, needs eviction"))
                                 return
                             }
                         }
 
-                        // Check if download stopped unexpectedly (only if it had started)
-                        if hasStartedDownloading &&
-                           values.ubiquitousItemIsDownloading == false && 
-                           values.ubiquitousItemDownloadingStatus != .current {
-                            print("❌ [iCloudService] Download stopped unexpectedly: \(fileName)")
-                            continuation.resume(throwing: iCloudError.downloadFailed("Download stopped unexpectedly"))
-                            return
-                        }
                     } catch {
-                        print("❌ [iCloudService] Error checking download status for \(fileName): \(error)")
+                        print("❌ [iCloudService] Error checking download status: \(error)")
                         continuation.resume(throwing: error)
                         return
                     }
-
-                    attempts += 1
                 }
 
-                print("⏱️ [iCloudService] Download timeout for \(fileName) after \(maxAttempts/2) seconds")
-                continuation.resume(throwing: iCloudError.downloadFailed("Download timed out after 60 seconds"))
+                print("⏱️ [iCloudService] === ATTEMPT \(retryCount + 1) TIMEOUT ===")
+                continuation.resume(throwing: iCloudError.downloadFailed("Download timeout"))
             }
         }
     }

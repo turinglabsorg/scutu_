@@ -25,17 +25,12 @@ struct DownloadStatusBar: View {
                     
                     Spacer()
                     
-                    if viewModel.totalCount > 1 {
-                        Text("\(viewModel.downloadedCount)/\(viewModel.totalCount)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    } else {
-                        Text("\(Int(viewModel.downloadProgress * 100))%")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
+                    // Show percentage prominently
+                    Text("\(Int(viewModel.downloadProgress * 100))%")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 8)

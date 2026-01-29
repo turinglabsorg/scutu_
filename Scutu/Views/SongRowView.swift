@@ -1,10 +1,15 @@
 import SwiftUI
 
 struct SongRowView: View {
-    let song: Song
+    @State private var song: Song
     let onTap: () -> Void
 
     @EnvironmentObject var playerViewModel: PlayerViewModel
+
+    init(song: Song, onTap: @escaping () -> Void) {
+        self._song = State(initialValue: song)
+        self.onTap = onTap
+    }
 
     private var isCurrentSong: Bool {
         playerViewModel.currentSong?.id == song.id
@@ -79,15 +84,37 @@ struct SongRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LibraryDidUpdate"))) { _ in
+            Task {
+                await refreshSong()
+            }
+        }
+    }
+    
+    private func refreshSong() async {
+        do {
+            let songs = try await DatabaseService.shared.loadSongs()
+            if let updatedSong = songs.first(where: { $0.id == song.id }) {
+                song = updatedSong
+            }
+        } catch {
+            print("❌ [SongRowView] Failed to refresh song: \(error)")
+        }
     }
 }
 
 struct SongRowViewCompact: View {
-    let song: Song
+    @State private var song: Song
     let trackNumber: Int?
     let onTap: () -> Void
 
     @EnvironmentObject var playerViewModel: PlayerViewModel
+
+    init(song: Song, trackNumber: Int?, onTap: @escaping () -> Void) {
+        self._song = State(initialValue: song)
+        self.trackNumber = trackNumber
+        self.onTap = onTap
+    }
 
     private var isCurrentSong: Bool {
         playerViewModel.currentSong?.id == song.id
@@ -150,6 +177,22 @@ struct SongRowViewCompact: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LibraryDidUpdate"))) { _ in
+            Task {
+                await refreshSong()
+            }
+        }
+    }
+    
+    private func refreshSong() async {
+        do {
+            let songs = try await DatabaseService.shared.loadSongs()
+            if let updatedSong = songs.first(where: { $0.id == song.id }) {
+                song = updatedSong
+            }
+        } catch {
+            print("❌ [SongRowViewCompact] Failed to refresh song: \(error)")
+        }
     }
 }
 

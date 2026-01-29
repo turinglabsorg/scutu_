@@ -24,18 +24,13 @@ struct LibraryView: View {
                 // Content
                 Group {
                     switch viewModel.selectedTab {
-                    case .songs:
-                        songsList
-                    case .albums:
-                        albumsList
                     case .artists:
                         artistsList
+                    case .albums:
+                        albumsList
+                    case .songs:
+                        songsList
                     }
-                }
-
-                // Mini Player spacing
-                if playerViewModel.currentSong != nil {
-                    Color.clear.frame(height: 70)
                 }
             }
             .navigationTitle("Library")

@@ -2,7 +2,8 @@ import Foundation
 
 actor DatabaseService {
     static let shared = DatabaseService()
-
+    
+    // Keep JSON file paths for legacy support
     private let songsFileName = "songs_library.json"
     private let settingsFileName = "settings.json"
 
@@ -17,15 +18,79 @@ actor DatabaseService {
     private var settingsFileURL: URL {
         documentsDirectory.appendingPathComponent(settingsFileName)
     }
+    
+    // Use SwiftData service
+    private nonisolated var swiftDataService: SwiftDataService {
+        SwiftDataService.shared
+    }
 
     func saveSongs(_ songs: [Song]) async throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(songs)
-        try data.write(to: songsFileURL, options: .atomic)
+        // Use SwiftData
+        try await MainActor.run {
+            try swiftDataService.saveSongs(songs)
+        }
     }
 
     func loadSongs() async throws -> [Song] {
+        // Use SwiftData
+        return try await MainActor.run {
+            try swiftDataService.loadSongs()
+        }
+    }
+
+    func updateSong(_ song: Song) async throws {
+        // Use SwiftData
+        try await MainActor.run {
+            try swiftDataService.updateSong(song)
+        }
+    }
+
+    func deleteSong(withId id: UUID) async throws {
+        // Use SwiftData
+        try await MainActor.run {
+            try swiftDataService.deleteSong(withId: id)
+        }
+    }
+
+    func findSong(byPath path: String) async throws -> Song? {
+        // Use SwiftData
+        return try await MainActor.run {
+            try swiftDataService.findSong(byPath: path)
+        }
+    }
+
+    func getLastRefreshDate() async -> Date? {
+        return await MainActor.run {
+            (try? swiftDataService.getLastRefreshDate()) ?? nil
+        }
+    }
+
+    func setLastRefreshDate(_ date: Date) async throws {
+        try await MainActor.run {
+            try swiftDataService.setLastRefreshDate(date)
+        }
+    }
+
+    func getMusicFolderBookmark() async -> Data? {
+        return await MainActor.run {
+            (try? swiftDataService.getMusicFolderBookmark()) ?? nil
+        }
+    }
+
+    func setMusicFolderBookmark(_ bookmark: Data?) async throws {
+        try await MainActor.run {
+            try swiftDataService.setMusicFolderBookmark(bookmark)
+        }
+    }
+
+    func getSettings() async throws -> AppSettings {
+        return try await MainActor.run {
+            try swiftDataService.getSettings()
+        }
+    }
+    
+    // Legacy JSON methods for backup/migration only
+    private func loadSongsFromJSON() async throws -> [Song] {
         guard FileManager.default.fileExists(atPath: songsFileURL.path) else {
             return []
         }
@@ -36,52 +101,7 @@ actor DatabaseService {
         return try decoder.decode([Song].self, from: data)
     }
 
-    func updateSong(_ song: Song) async throws {
-        var songs = try await loadSongs()
-        if let index = songs.firstIndex(where: { $0.id == song.id }) {
-            songs[index] = song
-            try await saveSongs(songs)
-        }
-    }
-
-    func deleteSong(withId id: UUID) async throws {
-        var songs = try await loadSongs()
-        songs.removeAll { $0.id == id }
-        try await saveSongs(songs)
-    }
-
-    func findSong(byPath path: String) async throws -> Song? {
-        let songs = try await loadSongs()
-        return songs.first { $0.iCloudPath == path }
-    }
-
-    func getLastRefreshDate() async -> Date? {
-        guard let settings = try? await loadSettings() else { return nil }
-        return settings.lastRefreshDate
-    }
-
-    func setLastRefreshDate(_ date: Date) async throws {
-        var settings = (try? await loadSettings()) ?? AppSettings()
-        settings.lastRefreshDate = date
-        try await saveSettings(settings)
-    }
-
-    func getMusicFolderBookmark() async -> Data? {
-        guard let settings = try? await loadSettings() else { return nil }
-        return settings.musicFolderBookmark
-    }
-
-    func setMusicFolderBookmark(_ bookmark: Data?) async throws {
-        var settings = (try? await loadSettings()) ?? AppSettings()
-        settings.musicFolderBookmark = bookmark
-        try await saveSettings(settings)
-    }
-
-    func getSettings() async throws -> AppSettings {
-        return try await loadSettings()
-    }
-
-    private func loadSettings() async throws -> AppSettings {
+    private func loadSettingsFromJSON() async throws -> AppSettings {
         guard FileManager.default.fileExists(atPath: settingsFileURL.path) else {
             return AppSettings()
         }
@@ -90,13 +110,6 @@ actor DatabaseService {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(AppSettings.self, from: data)
-    }
-
-    private func saveSettings(_ settings: AppSettings) async throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(settings)
-        try data.write(to: settingsFileURL, options: .atomic)
     }
 }
 

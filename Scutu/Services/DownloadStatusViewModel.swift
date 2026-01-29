@@ -32,6 +32,11 @@ class DownloadStatusViewModel: ObservableObject {
         }
     }
     
+    // Convenience method for updating progress without downloaded count
+    func updateProgress(_ progress: Double) {
+        downloadProgress = min(max(progress, 0), 1.0) // Clamp between 0 and 1
+    }
+    
     func completeDownload() {
         // Add a small delay to show completion state
         downloadProgress = 1.0

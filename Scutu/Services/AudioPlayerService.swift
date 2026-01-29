@@ -93,6 +93,7 @@ class AudioPlayerService: NSObject, ObservableObject {
         error = nil
 
         do {
+            print("🎵 [AudioPlayerService] Starting playback for: \(song.title)")
             let (fileURL, updatedSong) = try await getPlayableURL(for: song)
 
             cleanupCurrentPlayer()
@@ -110,19 +111,82 @@ class AudioPlayerService: NSObject, ObservableObject {
             isLoading = false
 
             updateNowPlayingInfo()
+            print("✅ [AudioPlayerService] Now playing: \(song.title)")
+            
+            // Pre-download next song in queue
+            await predownloadNextSong()
+            
         } catch {
+            print("❌ [AudioPlayerService] Failed to play \(song.title): \(error.localizedDescription)")
             self.error = error.localizedDescription
             isLoading = false
+            isPlaying = false
+            
+            // Clear current song on error so player doesn't get stuck
+            // But keep the queue so user can try next track
+            currentSong = nil
         }
+    }
+    
+    private func predownloadNextSong() async {
+        guard !queue.isEmpty else { return }
+        
+        let nextIndex = getNextSongIndex()
+        guard nextIndex >= 0 && nextIndex < queue.count else { return }
+        
+        let nextSong = queue[nextIndex]
+        let cacheService = CacheService.shared
+        
+        // Check if next song is already cached
+        if await cacheService.getCachedFileURL(for: nextSong) != nil {
+            print("✅ [AudioPlayerService] Next song already cached: \(nextSong.title)")
+            return
+        }
+        
+        // Pre-download in background without blocking
+        Task.detached(priority: .utility) {
+            do {
+                print("⏭️ [AudioPlayerService] Pre-downloading next song: \(nextSong.title)")
+                _ = try await cacheService.downloadAndCache(song: nextSong)
+                print("✅ [AudioPlayerService] Pre-download complete: \(nextSong.title)")
+            } catch {
+                print("⚠️ [AudioPlayerService] Pre-download failed for \(nextSong.title): \(error.localizedDescription)")
+                // Non-fatal, will download when needed
+            }
+        }
+    }
+    
+    private func getNextSongIndex() -> Int {
+        guard !queue.isEmpty else { return -1 }
+        
+        if repeatMode == .one {
+            return queueIndex
+        }
+        
+        var nextIndex = queueIndex + 1
+        
+        if nextIndex >= queue.count {
+            if repeatMode == .all {
+                nextIndex = 0
+            } else {
+                return -1
+            }
+        }
+        
+        return nextIndex
     }
 
     private func getPlayableURL(for song: Song) async throws -> (URL, Song) {
         let cacheService = CacheService.shared
         
+        // First check if we have it in cache
         if let cachedURL = await cacheService.getCachedFileURL(for: song) {
+            print("✅ [AudioPlayerService] Using cached file for: \(song.title)")
             return (cachedURL, song)
         }
-
+        
+        // Need to download and cache - this will handle all status updates
+        print("📥 [AudioPlayerService] Downloading from iCloud: \(song.title)")
         return try await cacheService.downloadAndCache(song: song)
     }
 

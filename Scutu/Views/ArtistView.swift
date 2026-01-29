@@ -2,9 +2,15 @@ import SwiftUI
 
 struct ArtistView: View {
     let artist: Artist
-    let songs: [Song]
-
+    @State private var songs: [Song]
+    
     @EnvironmentObject var playerViewModel: PlayerViewModel
+    @State private var isDownloading = false
+
+    init(artist: Artist, songs: [Song]) {
+        self.artist = artist
+        self._songs = State(initialValue: songs)
+    }
 
     private var albums: [Album] {
         Album.fromSongs(songs)
@@ -75,7 +81,7 @@ struct ArtistView: View {
     }
 
     private var playButtons: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Button {
                 Task {
                     await playerViewModel.playArtist(artist)
@@ -109,9 +115,57 @@ struct ArtistView: View {
                 .foregroundStyle(.primary)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
+            
+            // Download button
+            Button {
+                Task {
+                    await downloadAllSongs()
+                }
+            } label: {
+                HStack {
+                    if isDownloading {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                    } else {
+                        Image(systemName: allSongsDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
+                    }
+                }
+                .font(.headline)
+                .frame(width: 44, height: 44)
+                .background(allSongsDownloaded ? Color.green.opacity(0.2) : Color.secondary.opacity(0.2))
+                .foregroundStyle(allSongsDownloaded ? .green : .primary)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .disabled(isDownloading || allSongsDownloaded)
         }
         .padding(.horizontal)
         .padding(.bottom)
+    }
+    
+    private var allSongsDownloaded: Bool {
+        !songs.isEmpty && songs.allSatisfy { $0.isDownloaded }
+    }
+    
+    private func downloadAllSongs() async {
+        isDownloading = true
+        defer { isDownloading = false }
+        
+        do {
+            let updatedSongs = try await CacheService.shared.downloadMultipleSongs(songs)
+            songs = updatedSongs
+        } catch {
+            print("❌ [ArtistView] Failed to download all songs: \(error)")
+        }
+    }
+    
+    private func reloadSongs() async {
+        do {
+            let allSongs = try await DatabaseService.shared.loadSongs()
+            songs = allSongs.filter { $0.artist == artist.name }
+            print("🔄 [ArtistView] Reloaded \(songs.count) songs for artist: \(artist.name)")
+        } catch {
+            print("❌ [ArtistView] Failed to reload songs: \(error)")
+        }
     }
 
     private var albumsSection: some View {
@@ -193,6 +247,11 @@ struct ArtistView: View {
                         }
                     }
                 }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LibraryDidUpdate"))) { _ in
+            Task {
+                await reloadSongs()
             }
         }
     }

@@ -27,6 +27,12 @@ actor MetadataService {
         
         print("🔍 [MetadataService] Extracting metadata from: \(fileName)")
         
+        // For FLAC files, use our custom reader since AVFoundation has poor FLAC support
+        if downloadedURL.pathExtension.lowercased() == "flac" {
+            print("🎵 [MetadataService] Using FLAC metadata reader for: \(fileName)")
+            return await extractFLACMetadata(from: url, downloadedURL: downloadedURL)
+        }
+        
         // Create asset and load metadata
         let asset = AVURLAsset(url: downloadedURL)
         
@@ -44,9 +50,13 @@ actor MetadataService {
         // Try to load metadata items from common metadata
         let commonMetadata = asset.commonMetadata
         
+        print("🔍 [MetadataService] Found \(commonMetadata.count) common metadata items")
+        
         for item in commonMetadata {
             
             if let key = item.commonKey?.rawValue {
+                print("  📝 Common key: \(key), value: \(item.stringValue ?? "nil")")
+                
                 if let value = item.stringValue {
                     
                     switch key {
@@ -75,10 +85,14 @@ actor MetadataService {
         // Also check format-specific metadata
         let allMetadata = asset.metadata
         
+        print("🔍 [MetadataService] Found \(allMetadata.count) total metadata items")
+        
         for item in allMetadata {
             let keySpace = item.keySpace?.rawValue ?? "unknown"
             let identifier = item.identifier?.rawValue ?? "unknown"
             let key = item.key as? String ?? "unknown"
+            
+            print("  📝 Item - keySpace: \(keySpace), identifier: \(identifier), key: \(key), value: \(item.stringValue ?? "nil")")
             
             if let value = item.stringValue {
                 // FLAC/Vorbis Comments (used in FLAC and OGG files)
@@ -243,7 +257,10 @@ actor MetadataService {
     }
     
     func extractMetadataWithoutDownload(from url: URL) async -> Song {
-        let filename = url.deletingPathExtension().lastPathComponent
+        var filename = url.deletingPathExtension().lastPathComponent
+        var artist = "Unknown Artist"
+        var album = "Unknown Album"
+        var trackNumber: Int?
         var fileSize: Int64 = 0
         var lastModified = Date()
 
@@ -253,12 +270,54 @@ actor MetadataService {
         } catch {
             // Ignore errors, use defaults
         }
+        
+        // Parse folder structure to derive metadata
+        // Expected structure: .../Artist/Album/Track.ext
+        let pathComponents = url.pathComponents
+        
+        if pathComponents.count >= 3 {
+            // Get album from immediate parent folder
+            album = pathComponents[pathComponents.count - 2]
+            
+            // Get artist from parent's parent folder
+            artist = pathComponents[pathComponents.count - 3]
+        }
+        
+        // Try to extract track number and clean title from filename
+        // Handles formats like: "01. Song Name.flac", "1 - Song Name.mp3", "01 Song Name.m4a"
+        let patterns = [
+            "^(\\d+)\\.\\s*(.+)$",      // "01. Song Name"
+            "^(\\d+)\\s*-\\s*(.+)$",    // "01 - Song Name"
+            "^(\\d+)\\s+(.+)$"          // "01 Song Name"
+        ]
+        
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []),
+               let match = regex.firstMatch(in: filename, options: [], range: NSRange(filename.startIndex..., in: filename)) {
+                
+                // Extract track number
+                if let trackRange = Range(match.range(at: 1), in: filename) {
+                    let trackString = String(filename[trackRange])
+                    trackNumber = Int(trackString)
+                }
+                
+                // Extract clean title
+                if let titleRange = Range(match.range(at: 2), in: filename) {
+                    filename = String(filename[titleRange])
+                }
+                
+                break
+            }
+        }
+        
+        print("📁 [MetadataService] Parsed from path: artist=\(artist), album=\(album), title=\(filename), track=\(trackNumber ?? 0)")
 
         return Song(
             iCloudPath: url.path,
             title: filename,
-            artist: "Unknown Artist",
-            album: "Unknown Album",
+            artist: artist,
+            album: album,
+            trackNumber: trackNumber,
             fileSize: fileSize,
             lastModified: lastModified,
             metadataLastUpdated: Date()
@@ -285,5 +344,75 @@ actor MetadataService {
         }
 
         return resizedImage.jpegData(compressionQuality: 0.7)
+    }
+    
+    private func extractFLACMetadata(from originalURL: URL, downloadedURL: URL) async -> Song {
+        let fileName = originalURL.lastPathComponent
+        var title = originalURL.deletingPathExtension().lastPathComponent
+        var artist = "Unknown Artist"
+        var album = "Unknown Album"
+        var albumArtist: String?
+        var trackNumber: Int?
+        var discNumber: Int?
+        var genre: String?
+        var year: Int?
+        var artworkData: Data?
+        var duration: TimeInterval = 0
+        
+        // Read FLAC-specific metadata using our custom reader
+        if let flacMetadata = FLACMetadataReader.extractMetadata(from: downloadedURL) {
+            if let t = flacMetadata.title { title = t }
+            if let a = flacMetadata.artist { artist = a }
+            if let alb = flacMetadata.album { album = alb }
+            albumArtist = flacMetadata.albumArtist
+            genre = flacMetadata.genre
+            trackNumber = flacMetadata.trackNumber
+            discNumber = flacMetadata.discNumber
+            
+            if let date = flacMetadata.date {
+                // Extract year from date string (could be "2024", "2024-01-15", etc.)
+                let yearString = String(date.prefix(4))
+                year = Int(yearString)
+            }
+            
+            if let artwork = flacMetadata.artworkData {
+                artworkData = await compressArtwork(artwork)
+            }
+        }
+        
+        // Still use AVFoundation to get duration
+        let asset = AVURLAsset(url: downloadedURL)
+        if asset.duration.isNumeric {
+            duration = CMTimeGetSeconds(asset.duration)
+        }
+        
+        let fileSize = (try? await cloudService.getFileSize(at: originalURL)) ?? 0
+        let lastModified = (try? await cloudService.getFileModificationDate(at: originalURL)) ?? Date()
+        
+        print("✅ [MetadataService] FLAC metadata extraction complete")
+        print("   Title: \(title)")
+        print("   Artist: \(artist)")
+        print("   Album: \(album)")
+        print("   Duration: \(duration)")
+        print("   Has artwork: \(artworkData != nil)")
+        
+        return Song(
+            iCloudPath: originalURL.path,
+            title: title,
+            artist: artist,
+            album: album,
+            albumArtist: albumArtist,
+            trackNumber: trackNumber,
+            discNumber: discNumber,
+            duration: duration,
+            genre: genre,
+            year: year,
+            artworkData: artworkData,
+            fileSize: fileSize,
+            lastModified: lastModified,
+            metadataLastUpdated: Date(),
+            isDownloaded: false,
+            downloadedAt: nil
+        )
     }
 }

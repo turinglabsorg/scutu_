@@ -6,14 +6,6 @@ struct MiniPlayerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Progress bar
-            GeometryReader { geometry in
-                Rectangle()
-                    .fill(Color.accentColor)
-                    .frame(width: geometry.size.width * playerViewModel.progress, height: 2)
-            }
-            .frame(height: 2)
-
             // Content
             HStack(spacing: 12) {
                 // Artwork
@@ -90,11 +82,19 @@ struct MiniPlayerView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            
+            // Progress bar at the bottom
+            GeometryReader { geometry in
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(width: geometry.size.width * playerViewModel.progress, height: 2)
+            }
+            .frame(height: 2)
         }
         .background(
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .shadow(color: .black.opacity(0.1), radius: 5, y: -2)
+                .shadow(color: .black.opacity(0.1), radius: 5, y: 2)
         )
         .onTapGesture {
             showFullPlayer = true

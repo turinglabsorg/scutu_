@@ -9,7 +9,7 @@ class LibraryViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var error: String?
     @Published var searchText = ""
-    @Published var selectedTab: LibraryTab = .songs
+    @Published var selectedTab: LibraryTab = .artists
 
     private let databaseService = DatabaseService.shared
     private let refreshService = RefreshService.shared
@@ -17,9 +17,9 @@ class LibraryViewModel: ObservableObject {
     private var reloadTask: Task<Void, Never>?
 
     enum LibraryTab: String, CaseIterable {
-        case songs = "Songs"
-        case albums = "Albums"
         case artists = "Artists"
+        case albums = "Albums"
+        case songs = "Songs"
     }
 
     var filteredSongs: [Song] {
@@ -85,8 +85,9 @@ class LibraryViewModel: ObservableObject {
     private func setupNotificationObservers() {
         // Listen for library updates from Settings or other sources
         NotificationCenter.default.publisher(for: NSNotification.Name("LibraryDidUpdate"))
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
+            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main) // Debounce to avoid excessive reloads
+            .sink { [weak self] notification in
+                print("📢 [LibraryViewModel] Received LibraryDidUpdate notification, reloading...")
                 Task {
                     await self?.loadLibrary()
                 }
@@ -95,15 +96,18 @@ class LibraryViewModel: ObservableObject {
     }
 
     func loadLibrary() async {
+        print("🔄 [LibraryViewModel] Loading library...")
         isLoading = true
         error = nil
 
         do {
             songs = try await databaseService.loadSongs()
+            print("✅ [LibraryViewModel] Loaded \(songs.count) songs")
             albums = Album.fromSongs(songs)
             artists = Artist.fromSongs(songs)
             isLoading = false
         } catch {
+            print("❌ [LibraryViewModel] Error loading library: \(error.localizedDescription)")
             self.error = error.localizedDescription
             isLoading = false
         }

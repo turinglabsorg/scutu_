@@ -13,6 +13,9 @@
 		8C89CEA72F2AE68800C20645 /* MetadataDownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C89CEA62F2AE68800C20645 /* MetadataDownloadService.swift */; };
 		8CBE0A1F2F2AC58700B1E2A8 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CBE0A1E2F2AC58700B1E2A8 /* SettingsView.swift */; };
 		8CBE0A212F2AC5A300B1E2A8 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CBE0A202F2AC5A300B1E2A8 /* OnboardingView.swift */; };
+		8CF675FC2F2AEF9400CD8F5D /* FLACMetadataReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF675FB2F2AEF9400CD8F5D /* FLACMetadataReader.swift */; };
+		8CF675FE2F2B51D000CD8F5D /* SwiftDataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF675FD2F2B51D000CD8F5D /* SwiftDataModels.swift */; };
+		8CF676002F2B51E800CD8F5D /* SwiftDataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF675FF2F2B51E800CD8F5D /* SwiftDataService.swift */; };
 		E81000012B5F0001000A0001 /* ScutuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002B5F0001000A0001 /* ScutuApp.swift */; };
 		E81000012B5F0001000A0002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002B5F0001000A0002 /* ContentView.swift */; };
 		E81000012B5F0001000A0003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E81000002B5F0001000A0003 /* Assets.xcassets */; };
@@ -42,6 +45,9 @@
 		8C89CEA62F2AE68800C20645 /* MetadataDownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataDownloadService.swift; sourceTree = "<group>"; };
 		8CBE0A1E2F2AC58700B1E2A8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		8CBE0A202F2AC5A300B1E2A8 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		8CF675FB2F2AEF9400CD8F5D /* FLACMetadataReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLACMetadataReader.swift; sourceTree = "<group>"; };
+		8CF675FD2F2B51D000CD8F5D /* SwiftDataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataModels.swift; sourceTree = "<group>"; };
+		8CF675FF2F2B51E800CD8F5D /* SwiftDataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftDataService.swift; sourceTree = "<group>"; };
 		E80000002B5F0000000A0000 /* Scutu.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Scutu.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E81000002B5F0001000A0001 /* ScutuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScutuApp.swift; sourceTree = "<group>"; };
 		E81000002B5F0001000A0002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -157,6 +163,9 @@
 				8C643A3F2F2AD0A8002F82C2 /* DownloadStatusViewModel.swift */,
 				8C643A412F2AD0B2002F82C2 /* DownloadStatusBar.swift */,
 				8C89CEA62F2AE68800C20645 /* MetadataDownloadService.swift */,
+				8CF675FB2F2AEF9400CD8F5D /* FLACMetadataReader.swift */,
+				8CF675FD2F2B51D000CD8F5D /* SwiftDataModels.swift */,
+				8CF675FF2F2B51E800CD8F5D /* SwiftDataService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -243,6 +252,7 @@
 				E81000012B5F0001000A0008 /* MetadataService.swift in Sources */,
 				E81000012B5F0001000A0009 /* AudioPlayerService.swift in Sources */,
 				E81000012B5F0001000A0010 /* CacheService.swift in Sources */,
+				8CF675FC2F2AEF9400CD8F5D /* FLACMetadataReader.swift in Sources */,
 				E81000012B5F0001000A0011 /* DatabaseService.swift in Sources */,
 				E81000012B5F0001000A0012 /* LibraryViewModel.swift in Sources */,
 				E81000012B5F0001000A0013 /* PlayerViewModel.swift in Sources */,
@@ -250,10 +260,12 @@
 				E81000012B5F0001000A0015 /* PlayerView.swift in Sources */,
 				E81000012B5F0001000A0016 /* SongRowView.swift in Sources */,
 				E81000012B5F0001000A0017 /* AlbumView.swift in Sources */,
+				8CF676002F2B51E800CD8F5D /* SwiftDataService.swift in Sources */,
 				8C643A422F2AD0B2002F82C2 /* DownloadStatusBar.swift in Sources */,
 				E81000012B5F0001000A0018 /* ArtistView.swift in Sources */,
 				E81000012B5F0001000A0019 /* MiniPlayerView.swift in Sources */,
 				E81000012B5F0001000A0020 /* RefreshService.swift in Sources */,
+				8CF675FE2F2B51D000CD8F5D /* SwiftDataModels.swift in Sources */,
 				8CBE0A212F2AC5A300B1E2A8 /* OnboardingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -389,12 +401,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"Scutu/Preview Content\"";
+				DEVELOPMENT_TEAM = 89J2AG5K92;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Scutu/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Scutu;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiredDeviceCapabilities = armv7;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -402,7 +417,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.turinglabs.Scutu;
+				PRODUCT_BUNDLE_IDENTIFIER = com.turinglabs.scutu;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -419,12 +434,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"Scutu/Preview Content\"";
+				DEVELOPMENT_TEAM = 89J2AG5K92;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Scutu/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Scutu;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiredDeviceCapabilities = armv7;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -432,7 +450,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.turinglabs.Scutu;
+				PRODUCT_BUNDLE_IDENTIFIER = com.turinglabs.scutu;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

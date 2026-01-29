@@ -41,6 +41,7 @@ actor CacheService {
         
         // Notify download started
         await MainActor.run {
+            print("📊 [CacheService] Starting download status for: \(iCloudURL.lastPathComponent)")
             DownloadStatusViewModel.shared.startDownload(
                 fileName: iCloudURL.lastPathComponent,
                 total: 1
@@ -48,33 +49,86 @@ actor CacheService {
         }
         
         do {
+            print("🔵 [CacheService] Attempting to download: \(iCloudURL.lastPathComponent)")
             let downloadedURL = try await cloudService.downloadFile(at: iCloudURL)
+            print("📥 [CacheService] Download completed, got URL: \(downloadedURL.path)")
+            
+            // Verify the file is actually accessible
+            guard fileManager.fileExists(atPath: downloadedURL.path) else {
+                throw iCloudError.fileNotFound(downloadedURL.path)
+            }
+            
+            guard fileManager.isReadableFile(atPath: downloadedURL.path) else {
+                throw iCloudError.accessDenied
+            }
 
             let cacheFileName = "\(song.id.uuidString).\(iCloudURL.pathExtension)"
             let cacheURL = cacheDirectory.appendingPathComponent(cacheFileName)
 
             if fileManager.fileExists(atPath: cacheURL.path) {
+                print("🗑️ [CacheService] Removing existing cache file")
                 try fileManager.removeItem(at: cacheURL)
             }
 
-            try fileManager.copyItem(at: downloadedURL, to: cacheURL)
+            print("📋 [CacheService] Copying to cache: \(cacheURL.lastPathComponent)")
+            do {
+                try fileManager.copyItem(at: downloadedURL, to: cacheURL)
+                print("✅ [CacheService] Copy successful")
+            } catch {
+                print("❌ [CacheService] Copy failed: \(error.localizedDescription)")
+                throw error
+            }
+            
+            // Verify the cached file
+            guard fileManager.fileExists(atPath: cacheURL.path) else {
+                throw NSError(domain: "CacheService", code: -1, userInfo: [
+                    NSLocalizedDescriptionKey: "Cached file not found after copy"
+                ])
+            }
 
-            var updatedSong = song
-            updatedSong.localCachePath = cacheURL.path
-            updatedSong.isDownloaded = true
-            updatedSong.downloadedAt = Date()
+            // Extract full metadata from the cached file
+            print("🎵 [CacheService] Extracting metadata from cached file")
+            let metadataService = MetadataService.shared
+            let extractedMetadata = try await metadataService.extractMetadataAndEvict(from: cacheURL)
+            
+            // Merge the extracted metadata with download info, preserving ID
+            var updatedSong = Song(
+                id: song.id,
+                iCloudPath: song.iCloudPath,
+                localCachePath: cacheURL.path,
+                title: extractedMetadata.title,
+                artist: extractedMetadata.artist,
+                album: extractedMetadata.album,
+                albumArtist: extractedMetadata.albumArtist,
+                trackNumber: extractedMetadata.trackNumber,
+                discNumber: extractedMetadata.discNumber,
+                duration: extractedMetadata.duration,
+                genre: extractedMetadata.genre,
+                year: extractedMetadata.year,
+                artworkData: extractedMetadata.artworkData,
+                fileSize: extractedMetadata.fileSize,
+                lastModified: extractedMetadata.lastModified,
+                metadataLastUpdated: Date(),
+                isDownloaded: true,
+                downloadedAt: Date()
+            )
 
+            print("💾 [CacheService] Updating database with metadata")
             try await databaseService.updateSong(updatedSong)
             
             // Notify download complete
             await MainActor.run {
+                print("✅ [CacheService] Notifying download complete")
                 DownloadStatusViewModel.shared.completeDownload()
-                // Notify library to refresh UI
-                NotificationCenter.default.post(name: NSNotification.Name("LibraryDidUpdate"), object: nil)
+                // Database update will trigger its own LibraryDidUpdate notification
             }
-
+            
+            print("✅ [CacheService] Successfully cached with metadata: \(iCloudURL.lastPathComponent)")
             return (cacheURL, updatedSong)
         } catch {
+            print("❌ [CacheService] Download failed for \(iCloudURL.lastPathComponent): \(error)")
+            print("❌ [CacheService] Error details: \(error)")
+            
             // Show error in status bar
             await MainActor.run {
                 let errorMessage: String
@@ -83,10 +137,125 @@ actor CacheService {
                 } else {
                     errorMessage = error.localizedDescription
                 }
+                print("📢 [CacheService] Notifying download failure: \(errorMessage)")
                 DownloadStatusViewModel.shared.failDownload(error: errorMessage)
             }
             throw error
         }
+    }
+    
+    func downloadMultipleSongs(_ songs: [Song]) async throws -> [Song] {
+        let songsToDownload = songs.filter { !$0.isDownloaded }
+        
+        guard !songsToDownload.isEmpty else {
+            print("ℹ️ [CacheService] All songs already downloaded")
+            return songs
+        }
+        
+        print("📦 [CacheService] Downloading \(songsToDownload.count) songs")
+        
+        var updatedSongs = songs
+        
+        for (index, song) in songsToDownload.enumerated() {
+            // Update progress
+            await MainActor.run {
+                DownloadStatusViewModel.shared.startDownload(
+                    fileName: "\(index + 1) of \(songsToDownload.count)",
+                    total: songsToDownload.count
+                )
+                DownloadStatusViewModel.shared.updateProgress(
+                    Double(index) / Double(songsToDownload.count),
+                    downloaded: index
+                )
+            }
+            
+            do {
+                let (_, downloadedSong) = try await downloadAndCacheInternal(song: song)
+                
+                // Update the song in the array
+                if let originalIndex = updatedSongs.firstIndex(where: { $0.id == song.id }) {
+                    updatedSongs[originalIndex] = downloadedSong
+                }
+                
+                print("✅ [CacheService] Downloaded \(index + 1)/\(songsToDownload.count): \(song.title)")
+            } catch {
+                print("❌ [CacheService] Failed to download \(song.title): \(error)")
+                // Continue with next song
+            }
+        }
+        
+        // Complete download
+        await MainActor.run {
+            DownloadStatusViewModel.shared.completeDownload()
+            // Database updates will trigger LibraryDidUpdate notification
+        }
+        
+        print("✅ [CacheService] Batch download complete")
+        return updatedSongs
+    }
+    
+    // Internal method without download status updates (used by downloadMultipleSongs)
+    private func downloadAndCacheInternal(song: Song) async throws -> (URL, Song) {
+        let iCloudURL = URL(fileURLWithPath: song.iCloudPath)
+        
+        print("🔵 [CacheService] Downloading: \(iCloudURL.lastPathComponent)")
+        let downloadedURL = try await cloudService.downloadFile(at: iCloudURL)
+        
+        // Verify the file is actually accessible
+        guard fileManager.fileExists(atPath: downloadedURL.path) else {
+            throw iCloudError.fileNotFound(downloadedURL.path)
+        }
+        
+        guard fileManager.isReadableFile(atPath: downloadedURL.path) else {
+            throw iCloudError.accessDenied
+        }
+
+        let cacheFileName = "\(song.id.uuidString).\(iCloudURL.pathExtension)"
+        let cacheURL = cacheDirectory.appendingPathComponent(cacheFileName)
+
+        if fileManager.fileExists(atPath: cacheURL.path) {
+            try fileManager.removeItem(at: cacheURL)
+        }
+
+        try fileManager.copyItem(at: downloadedURL, to: cacheURL)
+        
+        // Verify the cached file
+        guard fileManager.fileExists(atPath: cacheURL.path) else {
+            throw NSError(domain: "CacheService", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "Cached file not found after copy"
+            ])
+        }
+
+        // Extract full metadata from the cached file
+        print("🎵 [CacheService] Extracting metadata from cached file: \(song.title)")
+        let metadataService = MetadataService.shared
+        let extractedMetadata = try await metadataService.extractMetadataAndEvict(from: cacheURL)
+        
+        // Merge the extracted metadata with download info, preserving ID
+        var updatedSong = Song(
+            id: song.id,
+            iCloudPath: song.iCloudPath,
+            localCachePath: cacheURL.path,
+            title: extractedMetadata.title,
+            artist: extractedMetadata.artist,
+            album: extractedMetadata.album,
+            albumArtist: extractedMetadata.albumArtist,
+            trackNumber: extractedMetadata.trackNumber,
+            discNumber: extractedMetadata.discNumber,
+            duration: extractedMetadata.duration,
+            genre: extractedMetadata.genre,
+            year: extractedMetadata.year,
+            artworkData: extractedMetadata.artworkData,
+            fileSize: extractedMetadata.fileSize,
+            lastModified: extractedMetadata.lastModified,
+            metadataLastUpdated: Date(),
+            isDownloaded: true,
+            downloadedAt: Date()
+        )
+
+        try await databaseService.updateSong(updatedSong)
+        
+        return (cacheURL, updatedSong)
     }
 
     func pruneOldCache() async throws -> Int {

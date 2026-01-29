@@ -9,26 +9,24 @@ struct ContentView: View {
     @State private var showFullPlayer = false
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                // Download status bar at the top
-                DownloadStatusBar(viewModel: downloadViewModel)
-                
-                // Metadata download status bar
-                MetadataDownloadStatusBar(service: metadataService)
-                
-                LibraryView()
-                    .environmentObject(playerViewModel)
-                    .environmentObject(refreshService)
-                    .environmentObject(metadataService)
-            }
-
-            // Mini Player
+        VStack(spacing: 0) {
+            // Download status bar at the top
+            DownloadStatusBar(viewModel: downloadViewModel)
+            
+            // Metadata download status bar
+            MetadataDownloadStatusBar(service: metadataService)
+            
+            // Mini Player at the top
             if playerViewModel.currentSong != nil {
                 MiniPlayerView(showFullPlayer: $showFullPlayer)
                     .environmentObject(playerViewModel)
-                    .transition(.move(edge: .bottom))
+                    .transition(.move(edge: .top))
             }
+            
+            LibraryView()
+                .environmentObject(playerViewModel)
+                .environmentObject(refreshService)
+                .environmentObject(metadataService)
         }
         .animation(.easeInOut(duration: 0.3), value: playerViewModel.currentSong != nil)
         .fullScreenCover(isPresented: $showFullPlayer) {

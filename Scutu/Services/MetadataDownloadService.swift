@@ -96,56 +96,72 @@ class MetadataDownloadService: ObservableObject {
                 // Save the updated library
                 try await databaseService.saveSongs(existingSongs)
                 
-                // Step 2: Filter songs that need metadata extraction
-                // Skip songs that already have complete metadata
-                // Store the original indices to update the correct songs
-                let songsNeedingMetadata: [(originalIndex: Int, song: Song)] = existingSongs.enumerated().compactMap { index, song in
-                    // Consider metadata incomplete if missing key fields
-                    let needsMetadata = song.artist == "Unknown Artist" ||
-                                       song.album == "Unknown Album" ||
-                                       song.duration == 0 ||
-                                       song.artworkData == nil
-                    
-                    return needsMetadata ? (index, song) : nil
+                // Step 2: Process songs that need metadata extraction
+                // We check each song dynamically to handle restarts correctly
+                var processedCount = 0
+                var successCount = 0
+                var skippedCount = 0
+                
+                // Count total songs needing metadata
+                let songsNeedingMetadata = existingSongs.filter { song in
+                    song.duration == 0 || song.artworkData == nil
                 }
                 
-                let totalCount = songsNeedingMetadata.count
+                let remaining = songsNeedingMetadata.count
                 
-                print("📊 [MetadataDownloadService] Found \(totalCount) songs needing metadata out of \(existingSongs.count) total")
+                print("📊 [MetadataDownloadService] Remaining: \(remaining) songs")
+                
+                if remaining == 0 {
+                    print("✅ [MetadataDownloadService] All metadata extracted!")
+                    await MainActor.run {
+                        self.totalCount = 0
+                        NotificationCenter.default.post(name: NSNotification.Name("LibraryDidUpdate"), object: nil)
+                    }
+                    return
+                }
                 
                 await MainActor.run {
-                    self.totalCount = totalCount
+                    self.totalCount = remaining
+                    self.processedCount = 0
+                    self.currentFileName = "Remaining: \(remaining) files"
                 }
                 
-                var processedCount = 0
+                // Process ONLY the first song that needs metadata, then restart
+                guard let songToProcess = songsNeedingMetadata.first else {
+                    return
+                }
                 
-                // Process only songs that need metadata
-                for (originalIndex, song) in songsNeedingMetadata {
-                    processedCount += 1
-                    
-                    let url = URL(fileURLWithPath: song.iCloudPath)
-                    let fileName = url.lastPathComponent
-                    
-                    print("📦 [MetadataDownloadService] Processing \(processedCount)/\(totalCount): \(fileName) (index: \(originalIndex))")
-                    
-                    // Update UI on main actor
-                    await MainActor.run {
-                        self.processedCount = processedCount
-                        self.progress = Double(processedCount) / Double(max(totalCount, 1))
-                        self.currentFileName = fileName
+                let url = URL(fileURLWithPath: songToProcess.iCloudPath)
+                let fileName = url.lastPathComponent
+                
+                print("📦 [MetadataDownloadService] Processing: \(fileName) (Remaining: \(remaining))")
+                print("   Before: artist=\(songToProcess.artist), album=\(songToProcess.album), duration=\(songToProcess.duration), hasArtwork=\(songToProcess.artworkData != nil)")
+                
+                await MainActor.run {
+                    self.currentFileName = fileName
+                }
+                
+                do {
+                    // Extract metadata with timeout
+                    let updatedMetadata = try await withTimeout(seconds: 60) {
+                        try await metadataService.extractMetadataAndEvict(from: url)
                     }
                     
-                    do {
-                        // Add timeout to prevent hanging indefinitely
-                        let updatedMetadata = try await withTimeout(seconds: 60) {
-                            try await metadataService.extractMetadataAndEvict(from: url)
-                        }
-                        
-                        // Preserve ID and download status
+                    print("   Extracted: artist=\(updatedMetadata.artist), album=\(updatedMetadata.album), duration=\(updatedMetadata.duration), hasArtwork=\(updatedMetadata.artworkData != nil)")
+                    
+                    // Check if extraction succeeded
+                    let extractionSucceeded = updatedMetadata.artist != "Unknown Artist" || 
+                                             updatedMetadata.album != "Unknown Album" || 
+                                             updatedMetadata.duration > 0
+                    
+                    if !extractionSucceeded {
+                        print("⚠️ [MetadataDownloadService] Metadata extraction failed for \(fileName)")
+                    } else {
+                        // Update the song
                         let updatedSong = Song(
-                            id: song.id,
+                            id: songToProcess.id,
                             iCloudPath: updatedMetadata.iCloudPath,
-                            localCachePath: song.localCachePath,
+                            localCachePath: songToProcess.localCachePath,
                             title: updatedMetadata.title,
                             artist: updatedMetadata.artist,
                             album: updatedMetadata.album,
@@ -159,36 +175,37 @@ class MetadataDownloadService: ObservableObject {
                             fileSize: updatedMetadata.fileSize,
                             lastModified: updatedMetadata.lastModified,
                             metadataLastUpdated: Date(),
-                            isDownloaded: song.isDownloaded,
-                            downloadedAt: song.downloadedAt
+                            isDownloaded: songToProcess.isDownloaded,
+                            downloadedAt: songToProcess.downloadedAt
                         )
                         
-                        // Update the song in the ORIGINAL array using the correct index
-                        existingSongs[originalIndex] = updatedSong
+                        print("   After: artist=\(updatedSong.artist), album=\(updatedSong.album), duration=\(updatedSong.duration), hasArtwork=\(updatedSong.artworkData != nil)")
                         
-                        // Update in database immediately
+                        // Save ONLY this one song
                         try await databaseService.updateSong(updatedSong)
                         
-                        print("✅ [MetadataDownloadService] Successfully processed: \(fileName)")
-                    } catch is TimeoutError {
-                        print("⏱️ [MetadataDownloadService] Timeout processing \(fileName) - skipping")
-                    } catch {
-                        // Skip this song if extraction fails
-                        print("❌ [MetadataDownloadService] Failed to extract metadata for \(fileName): \(error.localizedDescription)")
+                        print("✅ [MetadataDownloadService] Saved: \(fileName)")
+                    }
+                    
+                } catch {
+                    print("❌ [MetadataDownloadService] Error processing \(fileName): \(error)")
+                }
+                
+                // RESTART the whole process to get fresh state
+                print("🔄 [MetadataDownloadService] Restarting process for next file...")
+                await MainActor.run {
+                    // Small delay to let everything settle
+                    Task {
+                        try? await Task.sleep(nanoseconds: 500_000_000) // 0.5 seconds
+                        await self.downloadAllMetadata()
                     }
                 }
                 
-                // Final save
-                try await databaseService.saveSongs(existingSongs)
-                
-                await MainActor.run {
-                    // IMPORTANT: Trigger library reload to refresh UI
-                    NotificationCenter.default.post(name: NSNotification.Name("LibraryDidUpdate"), object: nil)
-                }
-                
             } catch {
+                print("❌ [MetadataDownloadService] Error: \(error.localizedDescription)")
                 await MainActor.run {
-                    self.errorMessage = "Failed to download metadata: \(error.localizedDescription)"
+                    self.errorMessage = "Failed: \(error.localizedDescription)"
+                    NotificationCenter.default.post(name: NSNotification.Name("LibraryDidUpdate"), object: nil)
                 }
             }
         }.value
